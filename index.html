@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PIPI Interactive Christmas Tree</title>
+  
+  <!-- Tailwind for UI Styling -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  
+  <!-- Babel Standalone to transpile JSX/TSX in the browser -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <style>
+    body {
+      margin: 0;
+      overflow: hidden;
+      background-color: #050505;
+      font-family: 'Inter', sans-serif;
+    }
+    canvas {
+      display: block;
+    }
+    @keyframes float {
+      0% { transform: translateY(0px); }
+      50% { transform: translateY(-10px); }
+      100% { transform: translateY(0px); }
+    }
+    .animate-float {
+      animation: float 3s ease-in-out infinite;
+    }
+    /* Hide scrollbars for a cleaner UI */
+    ::-webkit-scrollbar {
+      display: none;
+    }
+  </style>
+
+  <!-- Import Map for ESM dependencies -->
+  <script type="importmap">
+  {
+    "imports": {
+      "react/": "https://esm.sh/react@^19.2.3/",
+      "react": "https://esm.sh/react@^19.2.3",
+      "react-dom/": "https://esm.sh/react-dom@^19.2.3/",
+      "react-dom": "https://esm.sh/react-dom@^19.2.3",
+      "three": "https://esm.sh/three@^0.182.0",
+      "@react-three/fiber": "https://esm.sh/@react-three/fiber@^9.4.2",
+      "@react-three/postprocessing": "https://esm.sh/@react-three/postprocessing@^3.0.4",
+      "@react-three/drei": "https://esm.sh/@react-three/drei@^10.7.7"
+    }
+  }
+  </script>
+<link rel="stylesheet" href="/index.css">
+</head>
+<body>
+  <div id="root"></div>
+
+  <!-- The combined React/Three.js Logic -->
+  <script type="text/babel" data-type="module">
+    import React, { useState, useMemo, useRef, useEffect, useCallback, Suspense } from 'react';
+    import ReactDOM from 'react-dom/client';
+    import { Canvas, useFrame } from '@react-three/fiber';
+    import { OrbitControls, PerspectiveCamera, Stars, Text, Float, Sparkles } from '@react-three/drei';
+    import { EffectComposer, Bloom, Noise, Vignette } from '@react-three/postprocessing';
+    import * as THREE from 'three';
+
+    // --- Types & Constants ---
+    const TreeMorphState = {
+      SCATTERED: 'SCATTERED',
+      TREE_SHAPE: 'TREE_SHAPE'
+    };
+
+    const PARTICLE_COUNT = 5000;
+    const COLOR_BLUE = '#87CEEB'; // Sky Blue
+    const COLOR_PINK = '#E0218A'; // Barbie Pink
+    const COLOR_GOLD = '#FFD700'; // Gold
+
+    // --- Components ---
+
+    const FallingSnow = () => {
+      const blueSnowRef = useRef(null);
+      const pinkSnowRef = useRef(null);
+      const goldSnowRef = useRef(null);
+      const tempObject = useMemo(() => new THREE.Object3D(), []);
+      
+      const { blueSnow, pinkSnow, goldSnow } = useMemo(() => {
+        const blue = [];
+        const pink = [];
+        const gold = [];
+        for (let i = 0; i < 3000; i++) {
+          const particle = {
+            pos: new THREE.Vector3(
+              (Math.random() - 0.5) * 100, 
+              Math.random() * 60 - 30,
+              (Math.random() - 0.5) * 100
+            ),
+            speed: 0.01 + Math.random() * 0.03,
+            sway: 0.2 + Math.random() * 0.4,
+            phase: Math.random() * Math.PI * 2
+          };
+          const rand = Math.random();
+          if (rand < 0.33) blue.push(particle);
+          else if (rand < 0.66) pink.push(particle);
+          else gold.push(particle);
+        }
+        return { blueSnow: blue, pinkSnow: pink, goldSnow: gold };
+      }, []);
+
+      const updateSnow = (mesh, data, time) => {
+        if (!mesh) return;
+        data.forEach((p, i) => {
+          p.pos.y -= p.speed;
+          if (p.pos.y < -30) p.pos.y = 30;
+          const swayX = Math.sin(time * 0.6 + p.phase) * p.sway;
+          const swayZ = Math.cos(time * 0.4 + p.phase) * p.sway;
+          tempObject.position.set(p.pos.x + swayX, p.pos.y, p.pos.z + swayZ);
+          tempObject.scale.setScalar(0.07); 
+          tempObject.updateMatrix();
+          mesh.setMatrixAt(i, tempObject.matrix);
+        });
+        mesh.instanceMatrix.needsUpdate = true;
+      };
+
+      useFrame((state) => {
+        const time = state.clock.getElapsedTime();
+        updateSnow(blueSnowRef.current, blueSnow, time);
+        updateSnow(pinkSnowRef.current, pinkSnow, time);
+        updateSnow(goldSnowRef.current, goldSnow, time);
+      });
+
+      return (
+        <group>
+          <instancedMesh ref={blueSnowRef} args={[undefined, undefined, blueSnow.length]}>
+            <sphereGeometry args={[1, 4, 4]} />
+            <meshStandardMaterial color={COLOR_BLUE} emissive={COLOR_BLUE} emissiveIntensity={2} toneMapped={false} />
+          </instancedMesh>
+          <instancedMesh ref={pinkSnowRef} args={[undefined, undefined, pinkSnow.length]}>
+            <sphereGeometry args={[1, 4, 4]} />
+            <meshStandardMaterial color={COLOR_PINK} emissive={COLOR_PINK} emissiveIntensity={2} toneMapped={false} />
+          </instancedMesh>
+          <instancedMesh ref={goldSnowRef} args={[undefined, undefined, goldSnow.length]}>
+            <sphereGeometry args={[1, 4, 4]} />
+            <meshStandardMaterial color={COLOR_GOLD} emissive={COLOR_GOLD} emissiveIntensity={2} toneMapped={false} />
+          </instancedMesh>
+        </group>
+      );
+    };
+
+    const ParticleTree = ({ morphState }) => {
+      const blueMeshRef = useRef(null);
+      const pinkMeshRef = useRef(null);
+      const goldMeshRef = useRef(null);
+      const starRef = useRef(null);
+      const tempObject = useMemo(() => new THREE.Object3D(), []);
+
+      const { blueParticles, pinkParticles, goldParticles } = useMemo(() => {
+        const blue = [];
+        const pink = [];
+        const gold = [];
+        for (let i = 0; i < PARTICLE_COUNT; i++) {
+          const scatterX = (Math.random() - 0.5) * 50;
+          const scatterY = (Math.random() - 0.5) * 30;
+          const scatterZ = (Math.random() - 0.5) * 50;
+          const h = 15; 
+          const r_base = 5.5;
+          const py = Math.random() * h;
+          const ratio = py / h;
+          const radiusAtHeight = Math.pow(1 - ratio, 1.2) * r_base;
+          const numArms = 3;
+          const armIndex = i % numArms;
+          const armOffset = (armIndex / numArms) * Math.PI * 2;
+          const angle = py * 1.8 + armOffset + (Math.random() - 0.5) * 0.5;
+          const layerMod = 1 + Math.sin(py * 4) * 0.15;
+          const treeX = Math.cos(angle) * radiusAtHeight * layerMod;
+          const treeZ = Math.sin(angle) * radiusAtHeight * layerMod;
+          const treeY = py - (h / 2);
+          const rand = Math.random();
+          const particle = {
+            scatterPos: new THREE.Vector3(scatterX, scatterY, scatterZ),
+            treePos: new THREE.Vector3(treeX, treeY, treeZ),
+            scale: 0.04 + Math.random() * 0.07,
+            phase: Math.random() * Math.PI * 2,
+            speed: 0.15 + Math.random() * 0.3
+          };
+          if (rand < 0.33) blue.push(particle);
+          else if (rand < 0.66) pink.push(particle);
+          else gold.push(particle);
+        }
+        return { blueParticles: blue, pinkParticles: pink, goldParticles: gold };
+      }, []);
+
+      const currentLerp = useRef(0);
+      const targetLerp = useRef(0);
+
+      useEffect(() => {
+        targetLerp.current = morphState === TreeMorphState.TREE_SHAPE ? 1 : 0;
+      }, [morphState]);
+
+      const updateInstances = (mesh, data, time) => {
+        if (!mesh) return;
+        data.forEach((pd, i) => {
+          const { scatterPos, treePos, scale, phase, speed } = pd;
+          const x = THREE.MathUtils.lerp(scatterPos.x, treePos.x, currentLerp.current);
+          const y = THREE.MathUtils.lerp(scatterPos.y, treePos.y, currentLerp.current);
+          const z = THREE.MathUtils.lerp(scatterPos.z, treePos.z, currentLerp.current);
+          const twinkle = 1 + Math.sin(time * 3 + phase) * 0.3;
+          const drift = Math.sin(time * speed) * 0.05 * (1 - currentLerp.current);
+          tempObject.position.set(x + drift, y, z + drift);
+          tempObject.scale.setScalar(scale * twinkle);
+          if (currentLerp.current > 0.5) tempObject.lookAt(0, y, 0);
+          tempObject.updateMatrix();
+          mesh.setMatrixAt(i, tempObject.matrix);
+        });
+        mesh.instanceMatrix.needsUpdate = true;
+      };
+
+      useFrame((state) => {
+        currentLerp.current = THREE.MathUtils.lerp(currentLerp.current, targetLerp.current, 0.02);
+        const time = state.clock.getElapsedTime();
+        updateInstances(blueMeshRef.current, blueParticles, time);
+        updateInstances(pinkMeshRef.current, pinkParticles, time);
+        updateInstances(goldMeshRef.current, goldParticles, time);
+        if (starRef.current) {
+          starRef.current.position.y = 7.8;
+          starRef.current.scale.setScalar(currentLerp.current * (0.8 + Math.sin(time * 4) * 0.1));
+          starRef.current.rotation.y += 0.015;
+          const colorCycle = (Math.sin(time * 1.5) + 1) / 2;
+          const secondaryCycle = (Math.cos(time * 1.5) + 1) / 2;
+          const targetColor = new THREE.Color(COLOR_BLUE);
+          targetColor.lerp(new THREE.Color(COLOR_PINK), colorCycle);
+          targetColor.lerp(new THREE.Color(COLOR_GOLD), secondaryCycle);
+          starRef.current.material.color.copy(targetColor);
+          starRef.current.material.emissive.copy(targetColor);
+        }
+      });
+
+      return (
+        <group>
+          <instancedMesh ref={blueMeshRef} args={[undefined, undefined, blueParticles.length]}>
+            <sphereGeometry args={[0.4, 6, 6]} />
+            <meshStandardMaterial color={COLOR_BLUE} emissive={COLOR_BLUE} emissiveIntensity={1} toneMapped={false} />
+          </instancedMesh>
+          <instancedMesh ref={pinkMeshRef} args={[undefined, undefined, pinkParticles.length]}>
+            <sphereGeometry args={[0.4, 6, 6]} />
+            <meshStandardMaterial color={COLOR_PINK} emissive={COLOR_PINK} emissiveIntensity={1} toneMapped={false} />
+          </instancedMesh>
+          <instancedMesh ref={goldMeshRef} args={[undefined, undefined, goldParticles.length]}>
+            <sphereGeometry args={[0.4, 6, 6]} />
+            <meshStandardMaterial color={COLOR_GOLD} emissive={COLOR_GOLD} emissiveIntensity={1} toneMapped={false} />
+          </instancedMesh>
+          <mesh ref={starRef}>
+            <octahedronGeometry args={[0.7, 0]} />
+            <meshStandardMaterial emissiveIntensity={8} toneMapped={false} />
+            <pointLight intensity={2} distance={15} />
+          </mesh>
+        </group>
+      );
+    };
+
+    const WishStarItem = ({ wish }) => {
+      const groupRef = useRef(null);
+      const starRef = useRef(null);
+      useFrame((state) => {
+        if (!groupRef.current) return;
+        const time = state.clock.getElapsedTime();
+        const age = (Date.now() - wish.createdAt) / 1000;
+        const arrivalDuration = 4;
+        const t = Math.min(age / arrivalDuration, 1);
+        const targetY = (Math.sin(wish.createdAt * 100) * 6); 
+        const radius = THREE.MathUtils.lerp(12, 4 + Math.sin(time + wish.createdAt) * 1.5, t);
+        const angle = age * 1.5 + wish.createdAt;
+        groupRef.current.position.x = Math.cos(angle) * radius;
+        groupRef.current.position.y = THREE.MathUtils.lerp(wish.position[1], targetY, t);
+        groupRef.current.position.z = Math.sin(angle) * radius;
+        if (starRef.current) {
+          starRef.current.rotation.y += 0.08;
+          starRef.current.rotation.z += 0.03;
+          const pulse = 1 + Math.sin(time * 6 + wish.createdAt) * 0.2;
+          starRef.current.scale.setScalar(0.5 * pulse);
+        }
+      });
+      return (
+        <group ref={groupRef}>
+          <mesh ref={starRef}>
+            <octahedronGeometry args={[0.4, 0]} />
+            <meshStandardMaterial color="#ffea00" emissive="#ffaa00" emissiveIntensity={8} toneMapped={false} />
+            <Sparkles count={5} scale={1} size={2} speed={0.5} color="#ffea00" />
+          </mesh>
+          <Float speed={3} rotationIntensity={0.2} floatIntensity={0.5}>
+            <Text
+              position={[0, 0.7, 0]}
+              fontSize={0.2}
+              color="#ffffff"
+              anchorX="center"
+              anchorY="middle"
+              maxWidth={2}
+              textAlign="center"
+            >
+              {wish.text}
+            </Text>
+          </Float>
+        </group>
+      );
+    };
+
+    const WishingUI = ({ onWish }) => {
+      const [wishText, setWishText] = useState('');
+      const handleSubmit = (e) => {
+        e.preventDefault();
+        if (wishText.trim()) {
+          onWish(wishText);
+          setWishText('');
+        }
+      };
+      return (
+        <div className="pointer-events-auto w-full max-w-md bg-white/5 backdrop-blur-xl p-4 rounded-3xl border border-white/10 shadow-2xl transition-all duration-300 transform hover:scale-[1.02]">
+          <form onSubmit={handleSubmit} className="flex gap-3">
+            <input
+              type="text"
+              value={wishText}
+              onChange={(e) => setWishText(e.target.value)}
+              placeholder="Type a wish for Christmas..."
+              className="flex-1 bg-transparent border-b border-white/20 px-2 py-2 text-white outline-none focus:border-yellow-400/50 transition-colors placeholder:text-white/30 text-sm"
+            />
+            <button
+              type="submit"
+              className={`px-5 py-2 rounded-2xl text-xs font-bold uppercase tracking-widest transition-all duration-300 ${
+                wishText.trim() ? 'bg-yellow-400 text-black shadow-[0_0_20px_rgba(250,204,21,0.5)]' : 'bg-white/10 text-white/50 cursor-not-allowed'
+              }`}
+            >
+              Make Wish
+            </button>
+          </form>
+          <p className="text-[10px] text-white/30 mt-2 text-center uppercase tracking-widest">
+            Wishes turn into yellow stars
+          </p>
+        </div>
+      );
+    };
+
+    const App = () => {
+      const [morphState, setMorphState] = useState(TreeMorphState.SCATTERED);
+      const [wishes, setWishes] = useState([]);
+
+      const toggleMorph = useCallback(() => {
+        setMorphState(prev => prev === TreeMorphState.SCATTERED ? TreeMorphState.TREE_SHAPE : TreeMorphState.SCATTERED);
+      }, []);
+
+      const addWish = (text) => {
+        const newWish = {
+          id: Math.random().toString(36).substr(2, 9),
+          text,
+          position: [(Math.random() - 0.5) * 15, -10, (Math.random() - 0.5) * 15],
+          createdAt: Date.now()
+        };
+        setWishes(prev => [...prev, newWish]);
+      };
+
+      return (
+        <div className="relative w-full h-screen bg-black">
+          <Canvas shadows dpr={[1, 2]}>
+            <color attach="background" args={['#000000']} />
+            <PerspectiveCamera makeDefault position={[0, 5, 35]} fov={40} />
+            <OrbitControls 
+              enablePan={false} 
+              minDistance={20} 
+              maxDistance={60} 
+              autoRotate={morphState === TreeMorphState.TREE_SHAPE}
+              autoRotateSpeed={0.3}
+              maxPolarAngle={Math.PI / 1.5}
+              minPolarAngle={Math.PI / 3}
+            />
+            <ambientLight intensity={0.1} />
+            <pointLight position={[0, 10, 0]} intensity={1.5} color="#ffffff" />
+            <Suspense fallback={null}>
+              <FallingSnow />
+              <ParticleTree morphState={morphState} />
+              {wishes.map(wish => <WishStarItem key={wish.id} wish={wish} />)}
+              <Stars radius={150} depth={50} count={3000} factor={4} saturation={0} fade speed={0.5} />
+            </Suspense>
+            <EffectComposer disableNormalPass>
+              <Bloom luminanceThreshold={0.1} mipmapBlur intensity={2.5} radius={0.6} />
+              <Noise opacity={0.03} />
+              <Vignette eskil={false} offset={0.1} darkness={1.2} />
+            </EffectComposer>
+          </Canvas>
+
+          <div className="absolute inset-0 pointer-events-none flex flex-col justify-between p-10">
+            <header className="flex flex-col items-center">
+              <div className="pointer-events-auto text-center">
+                <h1 className="text-5xl font-extralight text-white tracking-[0.3em] drop-shadow-[0_0_15px_rgba(255,255,255,0.5)]" style={{ fontVariant: 'small-caps' }}>
+                  PIPI <span className="font-bold text-blue-200">Interactive</span>
+                </h1>
+                <div className="h-[1px] w-24 bg-gradient-to-r from-transparent via-white/50 to-transparent mx-auto mt-2" />
+              </div>
+              <button 
+                onClick={toggleMorph}
+                className="pointer-events-auto mt-8 px-10 py-3 bg-white/5 hover:bg-white/15 border border-white/10 backdrop-blur-xl text-white rounded-full transition-all duration-700 text-xs tracking-[0.4em] uppercase font-bold hover:scale-110 active:scale-95 border-b-2 border-b-blue-400/30"
+              >
+                {morphState === TreeMorphState.SCATTERED ? 'Reveal Tree' : 'Release Magic'}
+              </button>
+            </header>
+            <footer className="flex justify-center pb-8">
+              <WishingUI onWish={addWish} />
+            </footer>
+          </div>
+          <div className="absolute inset-0 pointer-events-none bg-gradient-to-b from-black via-transparent to-blue-900/10"></div>
+        </div>
+      );
+    };
+
+    const rootElement = document.getElementById('root');
+    const root = ReactDOM.createRoot(rootElement);
+    root.render(<App />);
+  </script>
+<script type="module" src="/index.tsx"></script>
+</body>
+</html>
